@@ -19,7 +19,7 @@ Dépendances :
     pip install pandas mysql-connector-python matplotlib --break-system-packages
 
 Usage :
-    python pipeline_etl_pandas.py <id_nuit>
+    python pipeline_etl_pandasv2.py <id_nuit>
 """
 
 import os
@@ -31,16 +31,20 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import mysql.connector
 from mysql.connector import Error as MySQLError
+from dotenv import load_dotenv
 
+load_dotenv()
 
 # ============================================================
 # CONFIGURATION
 # ============================================================
+
 MYSQL_CONFIG = {
-    "host": "localhost",
-    "user": "root",
-    "password": "root",
-    "database": "clinique",
+    "host": os.environ.get("host"),
+    "user": os.environ.get("user"),
+    "password": os.environ.get("password"),
+    "database": os.environ.get("database"),
+    "port": int(os.environ.get("port", "3306")),
 }
 
 DATALAKE_PATH = "datalake.db"
@@ -239,7 +243,7 @@ def diagnostic_depuis_iah(iah):
 # ============================================================
 # 3) LOAD : écriture en base (procédure sp_creer_resultat_nuit)
 # ============================================================
-def ecrire_resultat_nuit(id_nuit, indicateurs):
+def ecrire_resultat_nuit(id_nuit: int, indicateurs):
     """
     Appelle la procédure stockée sp_creer_resultat_nuit pour insérer
     (ou mettre à jour) le résultat de la nuit. La procédure se

@@ -19,27 +19,30 @@ Dépendances :
     pip install pandas mysql-connector-python matplotlib --break-system-packages
 
 Usage :
-    python pipeline_etl.py idNuits
+    python pipeline_etl_pandasv2.py idNuits
 """
 
 import os
 import sys
 import shutil
 import sqlite3
+from dotenv import load_dotenv
 
 import pandas as pd
 import matplotlib.pyplot as plt
 import mysql.connector
+
+load_dotenv()
 
 
 # ============================================================
 # CONFIGURATION
 # ============================================================
 MYSQL_CONFIG = {
-    "host": "localhost",
-    "user": "root",
-    "password": "root",
-    "database": "clinique",
+    "host": os.getenv("host"),
+    "user": os.getenv("user"),
+    "password": os.getenv("password"),
+    "database": os.getenv("database"),
 }
 
 DATALAKE_PATH = "datalake.db"
