@@ -1,0 +1,12 @@
+RAPPORT MEDECIN - Nuit 1
+Evolution SPO2/min: 74.0
+SPO2 Moyen : 91.43833333333335
+SPO2 Median : 94.45
+Duree hypoxie : 15.166666666666666
+Position dominante : dorsale
+Decibels Max : 79.0
+Decibels Moy : 61.785555555555554
+nombre ronflements : 107
+Nombre RERA : 2
+Nombre apnee : 0
+Nombre hypopnee : 0

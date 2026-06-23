@@ -1,315 +1,195 @@
-import os
-import mysql.connector
 import sqlite3
-import pandas as pd
+import os
 import matplotlib.pyplot as plt
-from config import MYSQL_CONFIG, DATALAKE_PATH
-from etl.transform import diagnostic_depuis_iah
+import shutil
+from etl.extract import recuperer_donnees
 
 
-def ecrire_resultat_nuit(id_nuit, indicateurs):
+def creer_tables_datalake():
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    db_path = os.path.join(base_dir, 'datalake.db')
+
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS raw_capteur (
+        id_raw              INTEGER PRIMARY KEY AUTOINCREMENT,
+        id_nuit             INTEGER NOT NULL,
+        timestamp_sec       INTEGER NOT NULL,
+        spo2                REAL,
+        debitnasalpct       REAL,
+        effortthoraciquepct REAL,
+        position            TEXT,
+        ronflements_db      REAL,
+        flagevenement       INTEGER CHECK (flagevenement IN (0,1))
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS curated_nuit (
+        id_curated        INTEGER PRIMARY KEY AUTOINCREMENT,
+        id_nuit           INTEGER NOT NULL,
+        spo2_min          REAL,
+        spo2_moy          REAL,
+        spo2_mediane      REAL,
+        nb_apnees         INTEGER,
+        nb_hypopnees      INTEGER,
+        nb_rera           INTEGER,
+        nb_microeveils    INTEGER,
+        dureehypoxiemin   REAL,
+        position_dominante TEXT,
+        decibels_max      REAL,
+        decibels_moy      REAL,
+        nbronflementsforts INTEGER
+    );
+    """)
+
+    conn.commit()
+    conn.close()
+
+
+def charger_raw_capteur(df_capteur, id_nuit):
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    db_path = os.path.join(base_dir, 'datalake.db')
+
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+
+    rows = [
+        (
+            id_nuit,
+            int(row['timestamp_sec']),
+            row.get('spo2'),
+            row.get('debitnasalpct'),
+            row.get('effortthoraciquepct'),
+            row.get('position'),
+            row.get('ronflements_db'),
+            int(row['flag_evenement']) if row.get('flag_evenement') is not None else None,
+        )
+        for _, row in df_capteur.iterrows()
+    ]
+
+    cursor.executemany("""
+    INSERT INTO raw_capteur (id_nuit, timestamp_sec, spo2, debitnasalpct, effortthoraciquepct, position, ronflements_db, flagevenement)
+    VALUES (?,?,?,?,?,?,?,?)
+    """, rows)
+
+    conn.commit()
+    print(f"(load.py) {len(rows)} lignes insérées dans raw_capteur pour la nuit {id_nuit}")
+    conn.close()
+
+
+def copier_csv_vers_traite(id_nuit):
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    nom_fichier = f"signal-psg-patient-{id_nuit}-nuit-{id_nuit}.csv"
+
+    # Le fichier source est à la racine de 'raw'
+    src = os.path.join(base_dir, "raw", nom_fichier)
+    # Le dossier de destination est 'raw/traite'
+    dst_dir = os.path.join(base_dir, "raw", "traite")
+
+    os.makedirs(dst_dir, exist_ok=True)
+
+    # On déplace le fichier au lieu de le copier pour éviter les doublons
+    if os.path.exists(src):
+        dst_path = os.path.join(dst_dir, nom_fichier)
+        shutil.move(src, dst_path)
+        print(f"(load.py) CSV nuit {id_nuit} déplacé vers {dst_dir}")
+    else:
+        print(f"(load.py) Le fichier {src} n'existe pas, il a peut-être déjà été traité.")
+
+
+def sauvegarder_resultats(indicateurs, id_nuit, df_capteur):
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    db_path = os.path.join(base_dir, 'datalake.db')
+
+    # Dossier dédié pour les graphiques et rapports
+    output_dir = os.path.join(base_dir, "outputs")
+    os.makedirs(output_dir, exist_ok=True)
+
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+
+    query = """
+    INSERT INTO curated_nuit (
+        id_nuit, spo2_min, spo2_moy, spo2_mediane, nb_apnees, 
+        nb_hypopnees, nb_rera, nb_microeveils, dureehypoxiemin, 
+        position_dominante, decibels_max, decibels_moy, nbronflementsforts
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """
-    Appelle la procédure stockée creer_resultat_nuit pour insérer
-    (ou mettre à jour) le résultat de la nuit. La procédure se
-    charge elle-même de requêter evenement_respiratoire pour
-    calculer les comptages, l'IAH et les micro-éveils.
 
-    On ne fait jamais d'INSERT direct dans resultat_nuit depuis Python.
-    """
-    connexion = mysql.connector.connect(**MYSQL_CONFIG)
-    curseur = connexion.cursor(dictionary=True)
-
-    curseur.callproc("sp_creer_resultat_nuit", [
+    data = (
         id_nuit,
-        indicateurs["spo2_min"],
-        indicateurs["spo2_moy"],
-        indicateurs["spo2_mediane"],
-        indicateurs["duree_hypoxie_min"],
-        indicateurs["position_dominante"],
-        indicateurs["decibels_max"],
-        indicateurs["decibels_moy"],
-        indicateurs["nb_ronflements_forts"],
-    ])
+        indicateurs.get("spo2_min", 0.0),
+        indicateurs.get("spo2_moy", 0.0),
+        indicateurs.get("spo2_mediane", 0.0),
+        indicateurs.get("nb_apnees", 0),
+        indicateurs.get("nb_hypopnees", 0),
+        indicateurs.get("nb_rera", 0),
+        indicateurs.get("nb_microeveils", 0),
+        indicateurs.get("dureehypoxiemin", 0.0),
+        indicateurs.get("position_dominante", "Inconnue"),
+        indicateurs.get("decibels_max", 0.0),
+        indicateurs.get("decibels_moy", 0.0),
+        indicateurs.get("nbronflementsforts", 0)
+    )
 
-    # Récupération du SELECT de vérification renvoyé par la procédure
-    confirmation = None
-    for jeu_resultat in curseur.stored_results():
-        confirmation = jeu_resultat.fetchone()
+    cursor.execute(query, data)
+    conn.commit()
 
-    connexion.commit()
-    curseur.close()
-    connexion.close()
+    courbSpo2 = os.path.join(output_dir, f"courbe_spo2_nuit_{id_nuit}.png")
+    plt.figure()
+    plt.plot(df_capteur.index, df_capteur['spo2'], marker='o')
+    plt.xlabel("Temps")
+    plt.ylabel("SpO2")
+    plt.title(f"Évolution SpO2 - Nuit {id_nuit}")
+    plt.grid(True)
+    plt.savefig(courbSpo2)
+    plt.close()
+    print(f"Courbe SpO2 sauvegardée : {courbSpo2}")
 
-    return confirmation
+    courbNAsal = os.path.join(output_dir, f"courbe_debit_nasal_nuit_{id_nuit}.png")
+    plt.figure()
+    plt.plot(df_capteur.index, df_capteur['debit_nasal_pct'], color='green')
+    plt.xlabel("Temps")
+    plt.ylabel("Débit Nasal")
+    plt.title(f"Évolution Débit Nasal - Nuit {id_nuit}")
+    plt.grid(True)
+    plt.savefig(courbNAsal)
+    plt.close()
+    print(f"Courbe Débit Nasal sauvegardée : {courbNAsal}")
 
+    courbRonflements = os.path.join(output_dir, f"ronflements{id_nuit}_vs_temps.png")
+    plt.figure()
+    plt.plot(df_capteur["timestamp_sec"], df_capteur["ronflements_db"], color="#9467bd", linewidth=1)
+    plt.xlabel("Temps")
+    plt.ylabel("Ronflements (dB)")
+    plt.title(f"Ronflements - Nuit {id_nuit}")
+    plt.grid(True)
+    plt.savefig(courbRonflements)
+    plt.close()
+    print(f"Courbe ronflements sauvegardée : {courbRonflements}")
 
-# ============================================================
-# 4) LOAD : lecture du résultat pour le rapport
-# ============================================================
-def lire_resultat_nuit(id_nuit):
-    """
-    Appelle la procédure sp_lire_resultat_nuit pour récupérer
-    toutes les infos nécessaires au rapport médical (identité
-    patient, contexte nuit, résultat complet) en un seul appel.
+    cursor.execute("SELECT COUNT(*) FROM curated_nuit WHERE id_nuit = ?", (id_nuit,))
+    count = cursor.fetchone()[0]
+    print(f"(load.py) DEBUG: {count} ligne(s) trouvée(s) pour la nuit {id_nuit} dans {db_path}")
+    rapport_path = os.path.join(output_dir, f"rapport_medecin_nuit_{id_nuit}.txt")
 
-    On ne fait jamais de SELECT brut sur les tables depuis Python :
-    la lecture passe toujours par cette procédure, comme l'écriture
-    passe toujours par creer_resultat_nuit.
-    """
-    connexion = mysql.connector.connect(**MYSQL_CONFIG)
-    curseur = connexion.cursor(dictionary=True)
+    with open(rapport_path, "w") as f:
+        f.write(f"RAPPORT MEDECIN - Nuit {id_nuit}\n")
+        f.write(f"Evolution SPO2/min: {indicateurs.get('spo2_min', 0.0)}\n")
+        f.write(f"SPO2 Moyen : {indicateurs.get('spo2_moy', 0.0)}\n")
+        f.write(f"SPO2 Median : {indicateurs.get('spo2_mediane', 0.0)}\n")
+        f.write(f"Duree hypoxie : {indicateurs.get('dureehypoxiemin', 0.0)}\n")
+        f.write(f"Position dominante : {indicateurs.get('position_dominante', 'Inconnue')}\n")
+        f.write(f"Decibels Max : {indicateurs.get('decibels_max', 0.0)}\n")
+        f.write(f"Decibels Moy : {indicateurs.get('decibels_moy', 0.0)}\n")
+        f.write(f"nombre ronflements : {indicateurs.get('nbronflementsforts', 0)}\n")
+        f.write(f"Nombre RERA : {indicateurs.get('nb_rera', 0)}\n")
+        f.write(f"Nombre apnee : {indicateurs.get('nb_apnees', 0)}\n")
+        # J'ai ajouté un espace avant l'accolade pour la lisibilité
+        f.write(f"Nombre hypopnee : {indicateurs.get('nb_hypopnees', 0)}\n")
+    print(f"Rapport écrit : {rapport_path}")
 
-    curseur.callproc("sp_lire_resultat_nuit", [id_nuit])
-
-    resultat = None
-    for jeu_resultat in curseur.stored_results():
-        resultat = jeu_resultat.fetchone()
-
-    curseur.close()
-    connexion.close()
-
-    if resultat is None:
-        raise ValueError(
-            f"Aucun résultat trouvé pour id_nuit={id_nuit}. "
-        )
-
-    return resultat
-
-
-# ============================================================
-# 5) LOAD : courbes PNG
-# ============================================================
-def generer_courbes(df, id_nuit, dossier_sortie):
-    """Génère 3 courbes PNG : SpO2, débit nasal, ronflements."""
-    os.makedirs(dossier_sortie, exist_ok=True)
-
-    temps_min = df["timestamp_sec"] / 60
-
-    def surligner_evenements(ax):
-        """Surligne en rouge clair les zones flag_evenement=1."""
-        en_evenement = False
-        debut = None
-        for i, flag in enumerate(df["flag_evenement"]):
-            if flag == 1 and not en_evenement:
-                en_evenement = True
-                debut = temps_min.iloc[i]
-            elif flag == 0 and en_evenement:
-                en_evenement = False
-                ax.axvspan(debut, temps_min.iloc[i], color="red", alpha=0.15)
-        if en_evenement:
-            ax.axvspan(debut, temps_min.iloc[-1], color="red", alpha=0.15)
-
-    # SpO2
-    fig, ax = plt.subplots(figsize=(10, 4))
-    ax.plot(temps_min, df["spo2"], color="steelblue", linewidth=1)
-    ax.axhline(90, color="orange", linestyle="--", linewidth=1, label="Seuil hypoxie 90%")
-    surligner_evenements(ax)
-    ax.set_xlabel("Temps (minutes)")
-    ax.set_ylabel("SpO2 (%)")
-    ax.set_title(f"Saturation en oxygène : Nuit {id_nuit}")
-    ax.legend(loc="lower right")
-    ax.grid(alpha=0.3)
-    fig.tight_layout()
-    fig.savefig(os.path.join(dossier_sortie, "spo2.png"), dpi=120)
-    plt.close(fig)
-
-    # Débit nasal
-    fig, ax = plt.subplots(figsize=(10, 4))
-    ax.plot(temps_min, df["debit_nasal_pct"], color="seagreen", linewidth=1)
-    surligner_evenements(ax)
-    ax.set_xlabel("Temps (minutes)")
-    ax.set_ylabel("Débit nasal (% du normal)")
-    ax.set_title(f"Débit nasal : Nuit {id_nuit}")
-    ax.grid(alpha=0.3)
-    fig.tight_layout()
-    fig.savefig(os.path.join(dossier_sortie, "debit_nasal.png"), dpi=120)
-    plt.close(fig)
-
-    # Ronflements
-    fig, ax = plt.subplots(figsize=(10, 4))
-    ax.plot(temps_min, df["ronflements_db"], color="indianred", linewidth=1)
-    ax.axhline(70, color="orange", linestyle="--", linewidth=1, label="Seuil ronflement fort 70dB")
-    surligner_evenements(ax)
-    ax.set_xlabel("Temps (minutes)")
-    ax.set_ylabel("Intensité (dB)")
-    ax.set_title(f"Ronflements : Nuit {id_nuit}")
-    ax.legend(loc="lower right")
-    ax.grid(alpha=0.3)
-    fig.tight_layout()
-    fig.savefig(os.path.join(dossier_sortie, "ronflements.png"), dpi=120)
-    plt.close(fig)
-
-    print(f"  Courbes générées dans {dossier_sortie}/")
-
-
-# ============================================================
-# 6) LOAD : rapport médical texte
-# ============================================================
-def generer_rapport_texte(resultat, dossier_sortie):
-    """
-    Génère le rapport médical texte à partir du résultat complet
-    renvoyé par lire_resultat_nuit() (procédure sp_lire_resultat_nuit).
-    """
-    os.makedirs(dossier_sortie, exist_ok=True)
-    chemin_rapport = os.path.join(dossier_sortie, "rapport.txt")
-
-    iah = float(resultat["iah"])
-    diagnostic = diagnostic_depuis_iah(iah)
-
-    contenu = f"""
-============================================================
-  RAPPORT D'ANALYSE POLYSOMNOGRAPHIQUE
-  Clinique du Sommeil d'Arles
-============================================================
-
-Patient          : {resultat['prenom']} {resultat['nom']}
-Nuit d'étude      : #{resultat['id_nuit']}
-Date              : {resultat['date_nuit']}
-Type d'examen     : {resultat['type_etude']}
-Médecin validateur: Dr {resultat['prenom_medecin']} {resultat['nom_medecin']}
-
-------------------------------------------------------------
-  RÉSUMÉ DE LA NUIT
-------------------------------------------------------------
-
-Index Apnée-Hypopnée (IAH)      : {iah} événements/heure
-Sévérité (calculée par la base)  : {resultat['severite_iah']}
-
-SpO2 minimale                    : {resultat['spo2_min']} %
-SpO2 moyenne                     : {resultat['spo2_moy']} %
-SpO2 médiane                     : {resultat['spo2_mediane']} %
-Durée totale d'hypoxie           : {resultat['duree_hypoxie_min']} minutes
-
-Nombre d'apnées                  : {resultat['nb_apnees']}
-Nombre d'hypopnées               : {resultat['nb_hypopnees']}
-Nombre de RERA                   : {resultat['nb_rera']}
-Nombre de micro-éveils estimé    : {resultat['nb_microeveils']}
-
-Durée apnée moyenne              : {resultat['duree_apnee_moy_sec']} secondes
-Durée apnée maximale             : {resultat['duree_apnee_max_sec']} secondes
-
-Position dominante                : {resultat['position_dominante']}
-Intensité ronflements (max)       : {resultat['decibels_max']} dB
-Intensité ronflements (moy)       : {resultat['decibels_moy']} dB
-Ronflements forts (>70dB)         : {resultat['nb_ronflements_forts']}
-
-------------------------------------------------------------
-  DIAGNOSTIC
-------------------------------------------------------------
-
-{diagnostic}
-
-Commentaire médical :
-{resultat['commentaire_medical'] or "(aucun commentaire renseigné)"}
-
-------------------------------------------------------------
-  COURBES JOINTES
-------------------------------------------------------------
-
-  - spo2.png           : Saturation en oxygène au cours de la nuit
-  - debit_nasal.png    : Débit nasal au cours de la nuit
-  - ronflements.png    : Intensité des ronflements au cours de la nuit
-
-============================================================
-  Rapport généré automatiquement par le pipeline ETL.
-  Validé le {resultat['date_validation']} par Dr {resultat['nom_medecin']}.
-============================================================
-"""
-
-    with open(chemin_rapport, "w", encoding="utf-8") as f:
-        f.write(contenu)
-
-    print(f"  Rapport généré : {chemin_rapport}")
-    return chemin_rapport
-
-
-# ============================================================
-# 7) LOAD : datalake SQLite
-# ============================================================
-def initialiser_datalake(chemin_db=DATALAKE_PATH):
-    """Crée les tables raw_capteur et curated_nuit si elles n'existent pas."""
-    connexion = sqlite3.connect(chemin_db)
-    connexion.execute("""
-        CREATE TABLE IF NOT EXISTS raw_capteur (
-            id_raw                INTEGER PRIMARY KEY AUTOINCREMENT,
-            id_nuit               INTEGER NOT NULL,
-            timestamp_sec         INTEGER NOT NULL,
-            spo2                  REAL,
-            debit_nasal_pct       REAL,
-            effort_thoracique_pct REAL,
-            position              TEXT,
-            ronflements_db        REAL,
-            flag_evenement        INTEGER CHECK (flag_evenement IN (0,1))
-        )
-    """)
-    connexion.execute("""
-        CREATE TABLE IF NOT EXISTS curated_nuit (
-            id_curated            INTEGER PRIMARY KEY AUTOINCREMENT,
-            id_nuit               INTEGER NOT NULL,
-            spo2_min              REAL,
-            spo2_moy              REAL,
-            spo2_mediane          REAL,
-            nb_apnees             INTEGER,
-            nb_hypopnees          INTEGER,
-            nb_rera               INTEGER,
-            nb_microeveils        INTEGER,
-            duree_hypoxie_min     REAL,
-            position_dominante    TEXT,
-            decibels_max          REAL,
-            decibels_moy          REAL,
-            nb_ronflements_forts  INTEGER
-        )
-    """)
-    connexion.commit()
-    connexion.close()
-
-
-def alimenter_raw_capteur(df, id_nuit, chemin_db=DATALAKE_PATH):
-    """
-    Insère le DataFrame brut dans raw_capteur (datalake).
-    pandas sait écrire directement dans SQLite via to_sql().
-    """
-    connexion = sqlite3.connect(chemin_db)
-
-    df_a_inserer = df.copy()
-    df_a_inserer.insert(0, "id_nuit", id_nuit)
-
-    df_a_inserer.to_sql("raw_capteur", connexion, if_exists="append", index=False)
-
-    connexion.close()
-    print(f"  {len(df)} lignes insérées dans raw_capteur (datalake)")
-
-
-def alimenter_curated_nuit(id_nuit, resultat, chemin_db=DATALAKE_PATH):
-    """Insère la ligne agrégée dans curated_nuit, depuis le résultat lu en base."""
-    connexion = sqlite3.connect(chemin_db)
-
-    df_curated = pd.DataFrame([{
-        "id_nuit": id_nuit,
-        "spo2_min": float(resultat["spo2_min"]),
-        "spo2_moy": float(resultat["spo2_moy"]),
-        "spo2_mediane": float(resultat["spo2_mediane"]),
-        "nb_apnees": resultat["nb_apnees"],
-        "nb_hypopnees": resultat["nb_hypopnees"],
-        "nb_rera": resultat["nb_rera"],
-        "nb_microeveils": resultat["nb_microeveils"],
-        "duree_hypoxie_min": float(resultat["duree_hypoxie_min"]),
-        "position_dominante": resultat["position_dominante"],
-        "decibels_max": float(resultat["decibels_max"]),
-        "decibels_moy": float(resultat["decibels_moy"]),
-        "nb_ronflements_forts": resultat["nb_ronflements_forts"],
-    }])
-
-    df_curated.to_sql("curated_nuit", connexion, if_exists="append", index=False)
-
-    connexion.close()
-    print(f"  Ligne curated_nuit insérée pour id_nuit={id_nuit}")
-
-
-def deplacer_csv_traite(chemin_csv_source, dossier_traite="raw/traite"):
-    """Copie le CSV brut traité vers raw/traite/ (archivage)."""
-    os.makedirs(dossier_traite, exist_ok=True)
-    destination = os.path.join(dossier_traite, os.path.basename(chemin_csv_source))
-    shutil.copy2(chemin_csv_source, destination)
-    print(f"  CSV archivé : {destination}")
-
+    conn.close()
