@@ -9,7 +9,13 @@ def creer_tables_datalake():
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     db_path = os.path.join(base_dir, 'datalake.db')
 
+
+
+
+
     conn = sqlite3.connect(db_path)
+
+
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -52,10 +58,11 @@ def creer_tables_datalake():
 def charger_raw_capteur(df_capteur, id_nuit):
     base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     db_path = os.path.join(base_dir, 'datalake.db')
-
     conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
 
+
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM raw_capteur")
     rows = [
         (
             id_nuit,
@@ -110,6 +117,7 @@ def sauvegarder_resultats(indicateurs, id_nuit, df_capteur):
 
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
+    cursor.execute("DELETE FROM curated_nuit")
 
     query = """
     INSERT INTO curated_nuit (
