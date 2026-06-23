@@ -84,9 +84,7 @@ print(f"Nuits déjà dans le datalake : {sorted(ids_traites)}\n")
 
 # run la pipeline pour chaque nuit disponible
 for id_nuit in ids_disponibles:
-    if id_nuit in ids_traites:
-        print(f"--- Nuit {id_nuit} : déjà présente dans le datalake, ignorée.")
-        continue
+
     print(f"--- Pipeline nuit {id_nuit} ---")
     run_pipeline(id_nuit)
     print()
