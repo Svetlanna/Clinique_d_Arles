@@ -145,39 +145,41 @@ def sauvegarder_resultats(indicateurs, id_nuit, df_capteur):
 
     cursor.execute(query, data)
     conn.commit()
+    UserRole="Medecine"
+    if UserRole == "Medecine":
 
-    courbSpo2 = os.path.join(output_dir, f"courbe_spo2_nuit_{id_nuit}.png")
-    plt.figure()
-    plt.plot(df_capteur.index, df_capteur['spo2'], marker='o')
-    plt.xlabel("Temps")
-    plt.ylabel("SpO2")
-    plt.title(f"Évolution SpO2 - Nuit {id_nuit}")
-    plt.grid(True)
-    plt.savefig(courbSpo2)
-    plt.close()
-    print(f"Courbe SpO2 sauvegardée : {courbSpo2}")
+        courbSpo2 = os.path.join(output_dir, f"courbe_spo2_nuit_{id_nuit}.png")
+        plt.figure()
+        plt.plot(df_capteur.index, df_capteur['spo2'], marker='o')
+        plt.xlabel("Temps")
+        plt.ylabel("SpO2")
+        plt.title(f"Évolution SpO2 - Nuit {id_nuit}")
+        plt.grid(True)
+        plt.savefig(courbSpo2)
+        plt.close()
+        print(f"Courbe SpO2 sauvegardée : {courbSpo2}")
 
-    courbNAsal = os.path.join(output_dir, f"courbe_debit_nasal_nuit_{id_nuit}.png")
-    plt.figure()
-    plt.plot(df_capteur.index, df_capteur['debit_nasal_pct'], color='green')
-    plt.xlabel("Temps")
-    plt.ylabel("Débit Nasal")
-    plt.title(f"Évolution Débit Nasal - Nuit {id_nuit}")
-    plt.grid(True)
-    plt.savefig(courbNAsal)
-    plt.close()
-    print(f"Courbe Débit Nasal sauvegardée : {courbNAsal}")
+        courbNAsal = os.path.join(output_dir, f"courbe_debit_nasal_nuit_{id_nuit}.png")
+        plt.figure()
+        plt.plot(df_capteur.index, df_capteur['debit_nasal_pct'], color='green')
+        plt.xlabel("Temps")
+        plt.ylabel("Débit Nasal")
+        plt.title(f"Évolution Débit Nasal - Nuit {id_nuit}")
+        plt.grid(True)
+        plt.savefig(courbNAsal)
+        plt.close()
+        print(f"Courbe Débit Nasal sauvegardée : {courbNAsal}")
 
-    courbRonflements = os.path.join(output_dir, f"ronflements{id_nuit}_vs_temps.png")
-    plt.figure()
-    plt.plot(df_capteur["timestamp_sec"], df_capteur["ronflements_db"], color="#9467bd", linewidth=1)
-    plt.xlabel("Temps")
-    plt.ylabel("Ronflements (dB)")
-    plt.title(f"Ronflements - Nuit {id_nuit}")
-    plt.grid(True)
-    plt.savefig(courbRonflements)
-    plt.close()
-    print(f"Courbe ronflements sauvegardée : {courbRonflements}")
+        courbRonflements = os.path.join(output_dir, f"ronflements{id_nuit}_vs_temps.png")
+        plt.figure()
+        plt.plot(df_capteur["timestamp_sec"], df_capteur["ronflements_db"], color="#9467bd", linewidth=1)
+        plt.xlabel("Temps")
+        plt.ylabel("Ronflements (dB)")
+        plt.title(f"Ronflements - Nuit {id_nuit}")
+        plt.grid(True)
+        plt.savefig(courbRonflements)
+        plt.close()
+        print(f"Courbe ronflements sauvegardée : {courbRonflements}")
 
     cursor.execute("SELECT COUNT(*) FROM curated_nuit WHERE id_nuit = ?", (id_nuit,))
     count = cursor.fetchone()[0]
@@ -199,5 +201,10 @@ def sauvegarder_resultats(indicateurs, id_nuit, df_capteur):
         # J'ai ajouté un espace avant l'accolade pour la lisibilité
         f.write(f"Nombre hypopnee : {indicateurs.get('nb_hypopnees', 0)}\n")
     print(f"Rapport écrit : {rapport_path}")
+
+
+
+
+
 
     conn.close()

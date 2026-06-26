@@ -2,7 +2,15 @@ import pandas as pd
 
 
 def calculer_indicateurs(df_capteur, df_events, nbapnees, nbhypopnees, nbrera, nbr_events):
+    #filtre les lignes où les données sont valides
+    df_valide = df_capteur[df_capteur['spo2'] > 0]
+
+    duree_sec = df_valide['timestamp_sec'].max() - df_valide['timestamp_sec'].min()
+    duree_heures = duree_sec / 360
+
     stats = {
+
+
         "spo2_min": float(df_capteur['spo2'].min()),
         "spo2_moy": float(df_capteur['spo2'].mean()),
         "spo2_mediane": float(df_capteur['spo2'].median()),

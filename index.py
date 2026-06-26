@@ -21,6 +21,7 @@ def get_ids_nuit_disponibles():
 
     load_dotenv(dotenv_path=os.path.join(base_dir, ".env"))
     dossier_traite = os.path.join(base_dir, "raw", "traite")
+
     ids = []
 
     if not os.path.exists(dossier_traite):
@@ -32,6 +33,7 @@ def get_ids_nuit_disponibles():
         if match:
             ids.append(int(match.group(1)))
     return ids
+
 
 
 def get_ids_nuit_deja_traites():
@@ -73,7 +75,6 @@ def run_pipeline(id_nuit):
     print("Étape 4 : Archivage du CSV brut...")
     copier_csv_vers_traite(id_nuit)
 
-# Créér les tables pour le datalake (la fonction est dans load)
 creer_tables_datalake()
 
 ids_disponibles = get_ids_nuit_disponibles()
